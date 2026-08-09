@@ -52,15 +52,43 @@ const char *SENSOR_TYPE = "MQ-2";
 const int GAS_SENSOR_PIN = A0;   // pin analógico donde está conectado el sensor
 const unsigned long SEND_INTERVAL_MS = 10000; // enviar una lectura cada 10 s
 
+// Debe coincidir con GAS_DANGER_THRESHOLD_PPM en Vercel (rawToPPM() entrega
+// un valor normalizado de 0 a 100, no ppm real) para que el LED rojo/verde
+// local sea consistente con lo que decide el servidor.
+const float DANGER_THRESHOLD_PPM = 60.0;
+
+// ---- LEDs de estado ------------------------------------------------------
+// Blanco: parpadea cada segundo mientras el firmware está vivo y leyendo.
+// Verde:  encendido cuando la última lectura está en zona segura.
+// Rojo:   encendido cuando la última lectura está en zona de riesgo.
+#if defined(ESP32)
+  const int LED_HEARTBEAT_PIN = 25;
+  const int LED_SAFE_PIN = 26;
+  const int LED_DANGER_PIN = 27;
+#else
+  const int LED_HEARTBEAT_PIN = D1;
+  const int LED_SAFE_PIN = D2;
+  const int LED_DANGER_PIN = D5;
+#endif
+
+const unsigned long HEARTBEAT_INTERVAL_MS = 500; // toggle cada 500ms = parpadeo cada 1s
+const unsigned long LOCAL_READ_INTERVAL_MS = 200; // refresco de LEDs verde/rojo
+
 // ------------------------------------------------------------------------
 
 unsigned long lastSend = 0;
+unsigned long lastHeartbeatToggle = 0;
+unsigned long lastLocalRead = 0;
+bool heartbeatOn = false;
 
 void setup() {
   Serial.begin(115200);
   delay(200);
 
   pinMode(GAS_SENSOR_PIN, INPUT);
+  pinMode(LED_HEARTBEAT_PIN, OUTPUT);
+  pinMode(LED_SAFE_PIN, OUTPUT);
+  pinMode(LED_DANGER_PIN, OUTPUT);
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -68,13 +96,21 @@ void setup() {
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
+    // Parpadea el LED blanco también mientras intenta conectar, para que
+    // "encendido fijo" nunca sea un estado válido: si algo va mal (WiFi
+    // no conecta) el heartbeat lo delata en vez de quedarse pegado.
+    heartbeatOn = !heartbeatOn;
+    digitalWrite(LED_HEARTBEAT_PIN, heartbeatOn ? HIGH : LOW);
   }
+  digitalWrite(LED_HEARTBEAT_PIN, LOW);
   Serial.println();
   Serial.print("Conectado. IP: ");
   Serial.println(WiFi.localIP());
 }
 
 void loop() {
+  updateHeartbeat();
+
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WiFi desconectado, reintentando...");
     WiFi.reconnect();
@@ -83,12 +119,38 @@ void loop() {
   }
 
   unsigned long now = millis();
+
+  // Refresca los LEDs verde/rojo con una lectura local frecuente, sin
+  // esperar al intervalo de envío al servidor.
+  if (now - lastLocalRead >= LOCAL_READ_INTERVAL_MS) {
+    lastLocalRead = now;
+    int raw = analogRead(GAS_SENSOR_PIN);
+    float ppm = rawToPPM(raw);
+    updateStatusLeds(ppm);
+  }
+
   if (now - lastSend >= SEND_INTERVAL_MS) {
     lastSend = now;
     int raw = analogRead(GAS_SENSOR_PIN);
     float ppm = rawToPPM(raw);
+    updateStatusLeds(ppm);
     sendReading(raw, ppm);
   }
+}
+
+void updateHeartbeat() {
+  unsigned long now = millis();
+  if (now - lastHeartbeatToggle >= HEARTBEAT_INTERVAL_MS) {
+    lastHeartbeatToggle = now;
+    heartbeatOn = !heartbeatOn;
+    digitalWrite(LED_HEARTBEAT_PIN, heartbeatOn ? HIGH : LOW);
+  }
+}
+
+void updateStatusLeds(float ppm) {
+  bool dangerous = ppm >= DANGER_THRESHOLD_PPM;
+  digitalWrite(LED_DANGER_PIN, dangerous ? HIGH : LOW);
+  digitalWrite(LED_SAFE_PIN, dangerous ? LOW : HIGH);
 }
 
 // -------------------------------------------------------------------------

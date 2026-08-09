@@ -52,7 +52,7 @@ En tu proyecto de Vercel: **Settings -> Environment Variables**, agrega
 | `SUPABASE_URL` | del paso 1 |
 | `SUPABASE_SERVICE_ROLE_KEY` | del paso 1 |
 | `INGEST_API_KEY` | un string aleatorio largo, ej. genera uno con `openssl rand -hex 32` |
-| `GAS_DANGER_THRESHOLD_PPM` | umbral en ppm a partir del cual se considera peligroso (ej. `300`) |
+| `GAS_DANGER_THRESHOLD_PPM` | umbral (0-100, escala normalizada del sensor) a partir del cual se considera peligroso (ej. `60`) |
 | `RESEND_API_KEY` | del paso 2 (opcional) |
 | `ALERT_EMAIL_TO` | tu correo (opcional) |
 | `ALERT_EMAIL_FROM` | `alerts@resend.dev` o tu dominio verificado (opcional) |
@@ -90,19 +90,19 @@ Como ya tienes cuenta en Vercel:
 6. Abre el Monitor Serial (115200 baudios) para confirmar que se conecta al
    WiFi y que cada envío responde `201`.
 
-**Nota sobre calibración:** la función `rawToPPM()` en el sketch es un
-marcador de posición que convierte la lectura analógica cruda en un
-número proporcional (0-100), útil para probar todo el flujo de punta a
-punta. Para obtener partes-por-millón reales necesitas la curva de
-calibración específica de tu sensor (Rs/Ro) según su datasheet — puedes
-reemplazar esa función cuando la tengas. Mientras tanto, ajusta
-`GAS_DANGER_THRESHOLD_PPM` a la escala que estés usando.
+**Nota sobre el valor del sensor:** el módulo MQ ya trae su propia
+circuitería y entrega un valor normalizado de 0 a 100 (no partes por
+millón reales) — la función `rawToPPM()` en el sketch simplemente lo
+escala a ese rango. El dashboard y la API tratan ese valor como
+`gas_ppm` por compatibilidad con el esquema, pero se muestra e interpreta
+como 0-100. `GAS_DANGER_THRESHOLD_PPM` (por defecto `60`) usa esa misma
+escala.
 
 ## 6. Ver el dashboard
 
 Abre tu URL de Vercel. Verás:
 
-- La última medición en ppm, con un indicador de **Seguro** / **Peligro**.
+- La última medición (escala 0-100), con un indicador de **Seguro** / **Peligro**.
 - Una gráfica del historial reciente (con umbral de peligro marcado).
 - Un botón "Ver tabla" para inspeccionar las lecturas crudas.
 - Actualización automática cada 5 segundos (no necesitas recargar la
@@ -123,6 +123,7 @@ curl -X POST http://localhost:3000/api/readings \
   -H "Content-Type: application/json" \
   -H "x-api-key: TU_INGEST_API_KEY" \
   -d '{"gas_ppm": 42.5, "raw_value": 512, "sensor_type": "MQ-2", "device_id": "arduino-01"}'
+# nota: "gas_ppm" en realidad va de 0 a 100 (escala normalizada del sensor)
 ```
 
 ## Estructura del proyecto

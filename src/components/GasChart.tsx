@@ -8,13 +8,10 @@ const WIDTH = 800;
 const HEIGHT = 300;
 const PAD = { top: 24, right: 16, bottom: 28, left: 44 };
 
-function niceMax(max: number) {
-  if (max <= 0) return 10;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
-  const normalized = max / magnitude;
-  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
-  return step * magnitude;
-}
+// El sensor entrega un valor ya normalizado entre 0 y 100, así que el eje Y
+// siempre usa esa misma escala fija (no depende de los datos ni del umbral).
+const Y_MAX = 100;
+const Y_TICKS = [0, 25, 50, 75, 100];
 
 export function GasChart({
   readings,
@@ -30,21 +27,17 @@ export function GasChart({
   const plotW = WIDTH - PAD.left - PAD.right;
   const plotH = HEIGHT - PAD.top - PAD.bottom;
 
-  const { points, yMax, yTicks } = useMemo(() => {
-    if (readings.length === 0) {
-      return { points: [] as { x: number; y: number; r: Reading }[], yMax: 10, yTicks: [0, 5, 10] };
-    }
-    const maxVal = Math.max(threshold, ...readings.map((r) => r.gas_ppm));
-    const yMax = niceMax(maxVal * 1.1);
+  const points = useMemo(() => {
+    if (readings.length === 0) return [] as { x: number; y: number; r: Reading }[];
     const n = readings.length;
-    const pts = readings.map((r, i) => {
+    return readings.map((r, i) => {
       const x = n === 1 ? plotW / 2 : (i / (n - 1)) * plotW;
-      const y = plotH - (Math.min(r.gas_ppm, yMax) / yMax) * plotH;
+      const y = plotH - (Math.min(r.gas_ppm, Y_MAX) / Y_MAX) * plotH;
       return { x, y, r };
     });
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(yMax * f));
-    return { points: pts, yMax, yTicks };
-  }, [readings, threshold, plotW, plotH]);
+  }, [readings, plotW, plotH]);
+  const yMax = Y_MAX;
+  const yTicks = Y_TICKS;
 
   const linePath = points
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
@@ -104,7 +97,7 @@ export function GasChart({
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           className="w-full"
           role="img"
-          aria-label="Gráfica de concentración de gas en partes por millón a lo largo del tiempo"
+          aria-label="Gráfica del nivel de gas (0-100) a lo largo del tiempo"
         >
           <g transform={`translate(${PAD.left},${PAD.top})`}>
             {/* gridlines */}
@@ -151,7 +144,7 @@ export function GasChart({
               fontSize={11}
               fill="var(--status-critical)"
             >
-              Umbral de peligro ({formatPpm(threshold)} ppm)
+              Umbral de peligro ({formatPpm(threshold)} / 100)
             </text>
 
             {/* area + line */}
@@ -255,7 +248,7 @@ export function GasChart({
             {formatTime(hovered.r.created_at)}
           </span>
           <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
-            {formatPpm(hovered.r.gas_ppm)} ppm
+            {formatPpm(hovered.r.gas_ppm)} / 100
           </span>
           {hovered.r.is_dangerous && (
             <span style={{ color: "var(--status-critical)" }}>· peligroso</span>
@@ -274,7 +267,7 @@ function ReadingsTable({ readings }: { readings: Reading[] }) {
         <thead>
           <tr style={{ color: "var(--text-muted)" }} className="text-left">
             <th className="py-1 pr-4 font-medium">Hora</th>
-            <th className="py-1 pr-4 font-medium">ppm</th>
+            <th className="py-1 pr-4 font-medium">Nivel</th>
             <th className="py-1 pr-4 font-medium">Estado</th>
           </tr>
         </thead>

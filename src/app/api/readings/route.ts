@@ -9,7 +9,7 @@ const ALERT_COOLDOWN_MINUTES = Number(
 );
 
 function getDangerThreshold() {
-  return Number(process.env.GAS_DANGER_THRESHOLD_PPM ?? "300");
+  return Number(process.env.GAS_DANGER_THRESHOLD_PPM ?? "60");
 }
 
 // ---- POST: the Arduino/ESP32 calls this to submit a new reading ----------

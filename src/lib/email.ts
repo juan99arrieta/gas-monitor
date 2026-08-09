@@ -25,13 +25,13 @@ export async function sendDangerAlert(reading: Reading) {
   await resend.emails.send({
     from,
     to,
-    subject: `⚠️ Nivel de gas peligroso detectado (${reading.gas_ppm} ppm)`,
+    subject: `⚠️ Nivel de gas peligroso detectado (${reading.gas_ppm} / 100)`,
     html: `
       <div style="font-family: sans-serif; max-width: 480px;">
         <h2 style="color:#b91c1c;">Alerta: nivel de gas peligroso</h2>
         <p><strong>Dispositivo:</strong> ${reading.device_id}</p>
         <p><strong>Sensor:</strong> ${reading.sensor_type}</p>
-        <p><strong>Lectura:</strong> ${reading.gas_ppm} ppm</p>
+        <p><strong>Lectura:</strong> ${reading.gas_ppm} / 100</p>
         <p><strong>Hora:</strong> ${when} (Bogotá)</p>
         <p>Revisa el dashboard para más detalle y el historial de mediciones.</p>
       </div>

@@ -33,6 +33,6 @@ export async function GET() {
 
   return NextResponse.json({
     reading: data ?? null,
-    threshold_ppm: Number(process.env.GAS_DANGER_THRESHOLD_PPM ?? "300"),
+    threshold_ppm: Number(process.env.GAS_DANGER_THRESHOLD_PPM ?? "60"),
   });
 }

@@ -11,7 +11,7 @@ const STALE_AFTER_S = 120;
 
 export default function Home() {
   const [readings, setReadings] = useState<Reading[]>([]);
-  const [threshold, setThreshold] = useState(300);
+  const [threshold, setThreshold] = useState(60);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -21,7 +21,7 @@ export default function Home() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setReadings(data.readings ?? []);
-      setThreshold(data.threshold_ppm ?? 300);
+      setThreshold(data.threshold_ppm ?? 60);
       setError(null);
     } catch (err) {
       console.error(err);

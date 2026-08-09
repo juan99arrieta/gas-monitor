@@ -42,7 +42,7 @@ export function StatusHero({
             >
               {formatPpm(reading.gas_ppm)}
             </span>
-            <span style={{ color: "var(--text-secondary)" }}>ppm</span>
+            <span style={{ color: "var(--text-secondary)" }}>/ 100</span>
           </div>
           <p className="mt-2 text-sm" style={{ color: "var(--text-muted)" }}>
             {formatDateTime(reading.created_at)} · {relativeAge(reading.created_at)}
@@ -64,7 +64,7 @@ export function StatusHero({
             {statusLabel}
           </span>
           <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Umbral de peligro: {formatPpm(threshold)} ppm
+            Umbral de peligro: {formatPpm(threshold)} / 100
           </span>
         </div>
       </div>
