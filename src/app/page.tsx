@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import type { Reading } from "@/lib/supabase";
+import { buildSamples } from "@/lib/samples";
 import { StatusHero } from "@/components/StatusHero";
-import { GasChart } from "@/components/GasChart";
+import { AverageChart } from "@/components/AverageChart";
+import { SensorsChart } from "@/components/SensorsChart";
 import { secondsSince } from "@/lib/format";
 
 const POLL_MS = 5000;
@@ -40,8 +42,9 @@ export default function Home() {
     };
   }, [load]);
 
-  const latest = readings.length > 0 ? readings[readings.length - 1] : null;
-  const stale = latest ? secondsSince(latest.created_at) > STALE_AFTER_S : false;
+  const samples = useMemo(() => buildSamples(readings), [readings]);
+  const latestSample = samples.length > 0 ? samples[samples.length - 1] : null;
+  const stale = latestSample ? secondsSince(latestSample.created_at) > STALE_AFTER_S : false;
 
   return (
     <main
@@ -51,7 +54,7 @@ export default function Home() {
       <header>
         <h1 className="text-xl font-semibold">Monitor de gases</h1>
         <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-          Datos en vivo del sensor conectado al Arduino/ESP · se actualiza cada{" "}
+          Datos en vivo de los 3 sensores conectados al Arduino/ESP · se actualiza cada{" "}
           {POLL_MS / 1000}s
         </p>
       </header>
@@ -72,8 +75,9 @@ export default function Home() {
         <div style={{ color: "var(--text-muted)" }}>Cargando…</div>
       ) : (
         <>
-          <StatusHero reading={latest} threshold={threshold} stale={stale} />
-          <GasChart readings={readings} threshold={threshold} />
+          <StatusHero sample={latestSample} threshold={threshold} stale={stale} />
+          <AverageChart samples={samples} threshold={threshold} />
+          <SensorsChart samples={samples} threshold={threshold} />
         </>
       )}
 

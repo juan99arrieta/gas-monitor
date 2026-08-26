@@ -1,16 +1,16 @@
-import type { Reading } from "@/lib/supabase";
+import type { Sample } from "@/lib/samples";
 import { formatDateTime, formatPpm, relativeAge } from "@/lib/format";
 
 export function StatusHero({
-  reading,
+  sample,
   threshold,
   stale,
 }: {
-  reading: Reading | null;
+  sample: Sample | null;
   threshold: number;
   stale: boolean;
 }) {
-  if (!reading) {
+  if (!sample) {
     return (
       <div className="rounded-xl border p-6 sm:p-8" style={cardStyle}>
         <p style={{ color: "var(--text-secondary)" }}>
@@ -20,7 +20,7 @@ export function StatusHero({
     );
   }
 
-  const dangerous = reading.is_dangerous;
+  const dangerous = sample.isDangerous;
   const statusColor = dangerous ? "var(--status-critical)" : "var(--status-good)";
   const statusLabel = dangerous ? "Peligro" : "Seguro";
   const icon = dangerous ? "⚠" : "✓";
@@ -29,23 +29,17 @@ export function StatusHero({
     <div className="rounded-xl border p-6 sm:p-8" style={cardStyle}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p
-            className="text-sm font-medium"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            Última medición · {reading.sensor_type} · {reading.device_id}
+          <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            Promedio de {sample.readings.length} sensores · {sample.device_id}
           </p>
           <div className="mt-1 flex items-baseline gap-2">
-            <span
-              className="font-semibold leading-none"
-              style={{ fontSize: "56px", color: "var(--text-primary)" }}
-            >
-              {formatPpm(reading.gas_ppm)}
+            <span className="font-semibold leading-none" style={{ fontSize: "56px", color: "var(--text-primary)" }}>
+              {formatPpm(sample.average)}
             </span>
             <span style={{ color: "var(--text-secondary)" }}>/ 100</span>
           </div>
           <p className="mt-2 text-sm" style={{ color: "var(--text-muted)" }}>
-            {formatDateTime(reading.created_at)} · {relativeAge(reading.created_at)}
+            {formatDateTime(sample.created_at)} · {relativeAge(sample.created_at)}
           </p>
         </div>
 
@@ -67,6 +61,31 @@ export function StatusHero({
             Umbral de peligro: {formatPpm(threshold)} / 100
           </span>
         </div>
+      </div>
+
+      {dangerous && (
+        <div
+          className="mt-4 rounded-lg px-3 py-2 text-sm"
+          style={{
+            color: "var(--status-critical)",
+            border: "1px solid var(--status-critical)",
+            background: "color-mix(in srgb, var(--status-critical) 10%, transparent)",
+          }}
+        >
+          <span aria-hidden>⚠</span>{" "}
+          {sample.dangerousReadings.length === 1 ? "Sensor por encima del umbral: " : "Sensores por encima del umbral: "}
+          {sample.dangerousReadings
+            .map((r) => `${r.sensor_type} (${formatPpm(r.gas_ppm)})`)
+            .join(", ")}
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap gap-4 text-sm">
+        {sample.readings.map((r) => (
+          <span key={r.sensor_type} style={{ color: r.is_dangerous ? "var(--status-critical)" : "var(--text-secondary)" }}>
+            {r.sensor_type}: <strong>{formatPpm(r.gas_ppm)}</strong>
+          </span>
+        ))}
       </div>
 
       {stale && (

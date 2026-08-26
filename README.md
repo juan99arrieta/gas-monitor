@@ -1,7 +1,7 @@
 # Monitor de gases — dashboard en Vercel
 
-Dashboard en vivo que muestra la última medición (y el historial) de un
-sensor de gases conectado a un Arduino con módulo WiFi (ESP8266 / ESP32).
+Dashboard en vivo que muestra el promedio y el detalle de 3 sensores de
+gas conectados a un Arduino con módulo WiFi (ESP8266 / ESP32).
 
 ```
 Arduino/ESP  --HTTP POST-->  /api/readings  --guarda en-->  Supabase (Postgres)
@@ -21,7 +21,10 @@ Arduino.
 2. Cuando el proyecto esté listo, entra a **SQL Editor -> New query**, pega
    el contenido de [`supabase/schema.sql`](./supabase/schema.sql) y
    ejecútalo. Esto crea la tabla `readings` (mediciones) y `alert_state`
-   (para no spamear correos de alerta).
+   (para no spamear correos de alerta). Si ya tenías la tabla `readings`
+   creada de antes (versión de un solo sensor), en vez de todo el script
+   corre solo la línea `alter table ... add column if not exists
+   reading_cycle ...` que está comentada ahí mismo.
 3. Ve a **Project Settings -> API** y copia dos valores:
    - **Project URL** -> será `SUPABASE_URL`
    - **service_role key** (no la `anon` key) -> será
@@ -72,7 +75,24 @@ Como ya tienes cuenta en Vercel:
    agrega las variables de entorno del paso 3.
 4. Despliega. Tu dashboard quedará en `https://tu-proyecto.vercel.app`.
 
-## 5. Configurar el Arduino/ESP
+## 5. Configurar el Arduino/ESP (3 sensores)
+
+Este sketch lee 3 sensores de gas MQ-x. En un ESP8266 (NodeMCU/Wemos D1
+mini) solo hay **un** pin analógico físico (`A0`), así que el diseño es:
+
+- **Sensor 1**: salida analógica (`AO`) → `A0`. Da un valor continuo 0-100.
+- **Sensores 2 y 3**: salida digital (`DO`) → `D1` y `D2`. Los módulos MQ
+  traen un comparador LM393 integrado que ya decide "gas / no gas" contra
+  un umbral que tú ajustas con el potenciómetro del propio módulo, y solo
+  entregan HIGH/LOW. Por eso en el dashboard esos 2 sensores solo pueden
+  valer 0 (seguro) o 100 (activado), sin valores intermedios.
+- Si usas ESP32 en vez de ESP8266, tiene varios pines ADC libres (32, 33,
+  34...) y puedes conectar los 3 sensores por su salida analógica para
+  tener las 3 curvas continuas; el sketch detecta la placa automáticamente
+  pero tendrías que cambiar `readAllSensors()` para usar `analogRead()` en
+  los sensores 2 y 3 (está comentado en el código dónde).
+
+Pasos:
 
 1. Abre [`arduino/gas_sensor.ino`](./arduino/gas_sensor.ino) en el IDE de
    Arduino.
@@ -85,26 +105,41 @@ Como ya tienes cuenta en Vercel:
    - `SERVER_HOST`: tu dominio de Vercel, ej. `tu-proyecto.vercel.app`
      (sin `https://` ni `/` al final).
    - `API_KEY`: el mismo valor que pusiste en `INGEST_API_KEY` en Vercel.
-5. Conecta el sensor de gas al pin analógico indicado (`A0` por defecto) y
-   sube el sketch.
-6. Abre el Monitor Serial (115200 baudios) para confirmar que se conecta al
-   WiFi y que cada envío responde `201`.
+   - `SENSOR_TYPE_1/2/3`: el nombre de cada sensor (ej. `MQ-2`, `MQ-7`,
+     `MQ-135`), tal como quieres que aparezca en el dashboard.
+5. Conecta el sensor 1 al pin analógico (`A0`), y el `DO` de los sensores 2
+   y 3 a `D1` y `D2` respectivamente (VCC/GND de los 3 según su datasheet).
+6. En aire limpio, gira el potenciómetro de los sensores 2 y 3 hasta que su
+   LED de a bordo quede apagado. Acerca gas (o un encendedor sin llama) y
+   confirma en qué estado del pin `DO` se enciende ese LED: si el LED se
+   enciende y el dashboard NO marca peligro (o viceversa), invierte
+   `DO_ACTIVE_LOW_2` / `DO_ACTIVE_LOW_3` en el sketch.
+7. Sube el sketch y abre el Monitor Serial (115200 baudios) para confirmar
+   que se conecta al WiFi y que cada uno de los 3 envíos por ciclo responde
+   `201`.
 
-**Nota sobre el valor del sensor:** el módulo MQ ya trae su propia
+**Nota sobre el valor del sensor:** el sensor 1 ya trae su propia
 circuitería y entrega un valor normalizado de 0 a 100 (no partes por
 millón reales) — la función `rawToPPM()` en el sketch simplemente lo
 escala a ese rango. El dashboard y la API tratan ese valor como
 `gas_ppm` por compatibilidad con el esquema, pero se muestra e interpreta
 como 0-100. `GAS_DANGER_THRESHOLD_PPM` (por defecto `60`) usa esa misma
-escala.
+escala, y como los sensores 2 y 3 solo valen 0 o 100, cualquier umbral
+menor a 100 los pone "en peligro" apenas su `DO` se activa.
 
 ## 6. Ver el dashboard
 
 Abre tu URL de Vercel. Verás:
 
-- La última medición (escala 0-100), con un indicador de **Seguro** / **Peligro**.
-- Una gráfica del historial reciente (con umbral de peligro marcado).
-- Un botón "Ver tabla" para inspeccionar las lecturas crudas.
+- El **promedio de los 3 sensores** (escala 0-100), con un indicador de
+  **Seguro** / **Peligro** y, si algún sensor supera el umbral, cuál es y
+  qué valor alcanzó.
+- Una gráfica del **promedio** en el tiempo, marcando con una etiqueta roja
+  los ciclos donde algún sensor estuvo en peligro (y cuál fue).
+- Una segunda gráfica con **las 3 lecturas por separado**, una línea de
+  color por sensor, con leyenda y tabla detallada.
+- Un botón "Ver tabla" en cada gráfica para inspeccionar las lecturas
+  crudas.
 - Actualización automática cada 5 segundos (no necesitas recargar la
   página).
 
@@ -116,13 +151,24 @@ cp .env.example .env.local   # y completa los valores
 npm run dev
 ```
 
-Para probar el endpoint de ingesta sin el Arduino:
+Para probar el endpoint de ingesta sin el Arduino (simula los 3 sensores
+de un mismo ciclo con `reading_cycle: 1`):
 
 ```bash
 curl -X POST http://localhost:3000/api/readings \
   -H "Content-Type: application/json" \
   -H "x-api-key: TU_INGEST_API_KEY" \
-  -d '{"gas_ppm": 42.5, "raw_value": 512, "sensor_type": "MQ-2", "device_id": "arduino-01"}'
+  -d '{"gas_ppm": 42.5, "raw_value": 512, "sensor_type": "MQ-2", "device_id": "arduino-01", "reading_cycle": 1}'
+
+curl -X POST http://localhost:3000/api/readings \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: TU_INGEST_API_KEY" \
+  -d '{"gas_ppm": 0, "raw_value": 1, "sensor_type": "MQ-7", "device_id": "arduino-01", "reading_cycle": 1}'
+
+curl -X POST http://localhost:3000/api/readings \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: TU_INGEST_API_KEY" \
+  -d '{"gas_ppm": 100, "raw_value": 0, "sensor_type": "MQ-135", "device_id": "arduino-01", "reading_cycle": 1}'
 # nota: "gas_ppm" en realidad va de 0 a 100 (escala normalizada del sensor)
 ```
 
@@ -133,16 +179,17 @@ src/app/page.tsx                 -> dashboard (UI)
 src/app/api/readings/route.ts    -> POST (ingesta) / GET (historial)
 src/app/api/readings/latest/route.ts -> GET última lectura
 src/lib/supabase.ts              -> cliente de Supabase (server-only)
+src/lib/samples.ts               -> agrupa las 3 lecturas de un mismo reading_cycle en una "muestra"
 src/lib/email.ts                 -> envío de alertas por correo (Resend)
-src/components/                  -> StatusHero (tarjeta de estado), GasChart (gráfica)
+src/components/                  -> StatusHero (estado + promedio), AverageChart (gráfica promedio), SensorsChart (gráfica de las 3 lecturas)
 supabase/schema.sql              -> SQL para crear las tablas
-arduino/gas_sensor.ino           -> firmware del Arduino/ESP
+arduino/gas_sensor.ino           -> firmware del Arduino/ESP (3 sensores)
 ```
 
 ## Próximos pasos posibles
 
-- Soportar varios dispositivos/sensores a la vez (ya existe `device_id`
-  en el esquema, solo falta filtrar por dispositivo en el dashboard).
+- Soportar varios dispositivos a la vez (ya existe `device_id` en el
+  esquema, solo falta filtrar por dispositivo en el dashboard).
 - Autenticación si el dashboard va a ser público y quieres restringir el
   acceso.
 - Notificaciones push o a Telegram/WhatsApp además del correo.

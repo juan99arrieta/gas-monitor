@@ -26,12 +26,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const { gas_ppm, raw_value, sensor_type, device_id } = (body ?? {}) as {
-    gas_ppm?: number;
-    raw_value?: number;
-    sensor_type?: string;
-    device_id?: string;
-  };
+  const { gas_ppm, raw_value, sensor_type, device_id, reading_cycle } =
+    (body ?? {}) as {
+      gas_ppm?: number;
+      raw_value?: number;
+      sensor_type?: string;
+      device_id?: string;
+      reading_cycle?: number;
+    };
 
   if (typeof gas_ppm !== "number" || Number.isNaN(gas_ppm)) {
     return NextResponse.json(
@@ -62,6 +64,7 @@ export async function POST(req: NextRequest) {
       sensor_type: sensor_type || "MQ-2",
       device_id: device_id || "arduino-01",
       is_dangerous,
+      reading_cycle: typeof reading_cycle === "number" ? reading_cycle : 0,
     })
     .select()
     .single();

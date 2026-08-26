@@ -14,7 +14,9 @@
   --axis: #c3c2b7;
   --border-hairline: rgba(11, 11, 11, 0.1);
 
-  --series-1: #2a78d6; /* blue: the single gas-ppm series */
+  --series-1: #2a78d6; /* blue: sensor 1 / average */
+  --series-2: #c2570e; /* orange: sensor 2 */
+  --series-3: #6d4fce; /* violet: sensor 3 */
 
   --status-good: #0ca30c;
   --status-warning: #fab219;
@@ -44,6 +46,8 @@
     --border-hairline: rgba(255, 255, 255, 0.1);
 
     --series-1: #3987e5;
+    --series-2: #e8823f;
+    --series-3: #9a86e8;
 
     --status-good: #0ca30c;
     --status-warning: #fab219;

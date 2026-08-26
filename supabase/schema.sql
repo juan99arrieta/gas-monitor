@@ -7,8 +7,18 @@ create table if not exists public.readings (
   sensor_type text not null default 'MQ-2',
   gas_ppm double precision not null,
   raw_value integer,
-  is_dangerous boolean not null default false
+  is_dangerous boolean not null default false,
+  -- Groups the readings from the 3 sensors that were sampled together in the
+  -- same Arduino loop() iteration, so the dashboard can pair them back up
+  -- into one "sample" (one row per sensor, same cycle number) even though
+  -- each sensor is sent as its own POST request. Not globally unique: it
+  -- only needs to be unique per device_id.
+  reading_cycle bigint not null default 0
 );
+
+-- Already have a `readings` table from before the 3-sensor upgrade? Run this
+-- once instead of the create table above:
+--   alter table public.readings add column if not exists reading_cycle bigint not null default 0;
 
 -- Fast "give me the latest N readings" queries
 create index if not exists readings_created_at_idx

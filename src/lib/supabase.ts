@@ -27,4 +27,5 @@ export type Reading = {
   gas_ppm: number;
   raw_value: number | null;
   is_dangerous: boolean;
+  reading_cycle: number;
 };
