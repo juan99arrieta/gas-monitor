@@ -181,11 +181,33 @@ void loop() {
     lastSend = now;
     SensorReadings r = readAllSensors();
     updateStatusLeds(r);
+    printReadings(readingCycle, r);
     sendReading(SENSOR_TYPE_1, r.ppm1, r.raw1, readingCycle);
     sendReading(SENSOR_TYPE_2, r.ppm2, r.raw2, readingCycle);
     sendReading(SENSOR_TYPE_3, r.ppm3, r.raw3, readingCycle);
     readingCycle++;
   }
+}
+
+// Imprime las 3 lecturas del ciclo juntas y en formato legible, antes de
+// mandarlas (los 3 POST se ven abajo, uno por línea, más compactos).
+void printReadings(unsigned long cycle, const SensorReadings &r) {
+  Serial.println();
+  Serial.printf("=== Ciclo %lu ===\n", cycle);
+  printOneReading(SENSOR_TYPE_1, r.ppm1, r.raw1);
+  printOneReading(SENSOR_TYPE_2, r.ppm2, r.raw2);
+  printOneReading(SENSOR_TYPE_3, r.ppm3, r.raw3);
+}
+
+void printOneReading(const char *sensorType, float ppm, int raw) {
+  bool dangerous = ppm >= DANGER_THRESHOLD_PPM;
+  Serial.printf(
+      "  %-8s %6.1f / 100  (raw=%-4d) %s\n",
+      sensorType,
+      ppm,
+      raw,
+      dangerous ? "*** PELIGRO ***" : "seguro"
+  );
 }
 
 void updateHeartbeat() {
@@ -275,11 +297,12 @@ void sendReading(const char *sensorType, float ppm, int raw, unsigned long cycle
 
   int statusCode = http.POST(payload);
 
-  if (statusCode > 0) {
-    Serial.printf("POST /api/readings [%s] -> %d\n", sensorType, statusCode);
-    Serial.println(http.getString());
+  if (statusCode == 201) {
+    Serial.printf("  -> %-8s enviado OK (201)\n", sensorType);
+  } else if (statusCode > 0) {
+    Serial.printf("  -> %-8s respuesta inesperada: %d %s\n", sensorType, statusCode, http.getString().c_str());
   } else {
-    Serial.printf("Error enviando la lectura de %s: %s\n", sensorType, http.errorToString(statusCode).c_str());
+    Serial.printf("  -> %-8s ERROR: %s\n", sensorType, http.errorToString(statusCode).c_str());
   }
 
   http.end();
