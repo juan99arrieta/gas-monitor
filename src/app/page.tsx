@@ -2,10 +2,9 @@
 
 import { useEffect, useState, useCallback, useMemo } from "react";
 import type { Reading } from "@/lib/supabase";
-import { buildSamples } from "@/lib/samples";
+import { buildSamples, buildDigitalColorMap, latestBySensor } from "@/lib/samples";
 import { StatusHero } from "@/components/StatusHero";
-import { AverageChart } from "@/components/AverageChart";
-import { SensorsChart } from "@/components/SensorsChart";
+import { GasChart } from "@/components/GasChart";
 import { secondsSince } from "@/lib/format";
 
 const POLL_MS = 5000;
@@ -43,8 +42,21 @@ export default function Home() {
   }, [load]);
 
   const samples = useMemo(() => buildSamples(readings), [readings]);
-  const latestSample = samples.length > 0 ? samples[samples.length - 1] : null;
-  const stale = latestSample ? secondsSince(latestSample.created_at) > STALE_AFTER_S : false;
+  const digitalColors = useMemo(() => buildDigitalColorMap(samples), [samples]);
+
+  // Estado "actual" por sensor, independiente de las muestras: si un sensor
+  // deja de reportar, los demás siguen mostrando su última info en vez de
+  // desaparecer todos juntos.
+  const latest = useMemo(() => latestBySensor(readings), [readings]);
+  const latestValues = useMemo(() => Array.from(latest.values()), [latest]);
+  const latestAnalog = latestValues.find((r) => !r.is_digital) ?? null;
+  const latestDigitals = latestValues.filter((r) => r.is_digital);
+
+  const freshestAt = latestValues.reduce<string | null>((max, r) => {
+    if (!max || new Date(r.created_at).getTime() > new Date(max).getTime()) return r.created_at;
+    return max;
+  }, null);
+  const stale = freshestAt ? secondsSince(freshestAt) > STALE_AFTER_S : false;
 
   return (
     <main
@@ -75,9 +87,14 @@ export default function Home() {
         <div style={{ color: "var(--text-muted)" }}>Cargando…</div>
       ) : (
         <>
-          <StatusHero sample={latestSample} threshold={threshold} stale={stale} />
-          <AverageChart samples={samples} threshold={threshold} />
-          <SensorsChart samples={samples} threshold={threshold} />
+          <StatusHero
+            analog={latestAnalog}
+            digitals={latestDigitals}
+            digitalColors={digitalColors}
+            threshold={threshold}
+            stale={stale}
+          />
+          <GasChart samples={samples} threshold={threshold} />
         </>
       )}
 

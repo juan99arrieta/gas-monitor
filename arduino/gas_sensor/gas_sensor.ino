@@ -1,5 +1,5 @@
 /*
- * Monitor de gases - firmware para ESP8266 / ESP32, 3 sensores
+ * Monitor de gases - firmware para ESP8266 / ESP32, 3 sensores, 1 LED
  * ---------------------------------------------------
  * Lee 3 sensores de gas MQ-x y envía cada lectura al dashboard en Vercel
  * vía HTTP POST en formato JSON, una petición por sensor.
@@ -7,16 +7,32 @@
  * Funciona tanto en placas ESP8266 (NodeMCU, Wemos D1, etc.) como en
  * ESP32 - el código detecta la placa automáticamente.
  *
- * IMPORTANTE (solo si usas ESP8266/NodeMCU/Wemos D1 mini): esa placa solo
- * tiene UN pin analógico (A0). Por eso aquí el sensor 1 es el único que se
- * lee en A0, y los sensores 2 y 3 se leen por su salida DIGITAL (pin "DO"
- * del módulo), que ya trae un comparador LM393 integrado: el propio módulo
- * decide "gas / no gas" comparando contra un umbral que ajustas girando el
- * potenciómetro que trae la placa del sensor, y entrega ese resultado como
- * HIGH/LOW. Eso significa que los sensores 2 y 3 NO dan un valor graduado:
- * solo pueden reportar 0 (seguro) o 100 (activado). Si usas ESP32, tiene
- * varios pines ADC libres y puedes cambiar los sensores 2 y 3 a modo
- * analógico (ver comentarios en readAllSensors()).
+ * IMPORTANTE (solo si usas ESP8266/NodeMCU/Wemos D1 mini o D1 R2): esa
+ * placa solo tiene UN pin analógico (A0). Por eso aquí el sensor 1 es el
+ * único que se lee en A0, y los sensores 2 y 3 se leen por su salida
+ * DIGITAL (pin "DO" del módulo), que ya trae un comparador LM393
+ * integrado: el propio módulo decide "gas / no gas" comparando contra un
+ * umbral que ajustas girando el potenciómetro que trae la placa del
+ * sensor, y entrega ese resultado como HIGH/LOW. Eso significa que los
+ * sensores 2 y 3 NO dan un valor graduado: solo pueden reportar 0 (seguro)
+ * o 100 (activado). Si usas ESP32, tiene varios pines ADC libres y puedes
+ * cambiar los sensores 2 y 3 a modo analógico (ver comentarios en
+ * readAllSensors()).
+ *
+ * Solo D5, D6 y D7 están conectados aquí porque son los únicos 3 pines
+ * digitales confirmados sanos en esta placa (el resto se dañaron
+ * probablemente por probarlos con 5V en vez de 3.3V). Si tienes más pines
+ * sanos disponibles, puedes moverlos, pero con estos 3 alcanza justo para
+ * 2 sensores digitales + el LED de estado.
+ *
+ * ---- LED único de estado (D7) ----------------------------------------
+ *   Apagado:      el último envío al servidor falló (o no hay WiFi).
+ *   Encendido fijo: enviando correctamente Y ninguna lectura en peligro.
+ *   Parpadeando (cada 0.5s): enviando correctamente Y alguna lectura está
+ *                 en zona de peligro.
+ *   Si mientras parpadea el envío empieza a fallar, se apaga de
+ *   inmediato. Si la lectura vuelve a zona segura, el LED se apaga 1
+ *   segundo (para que notes el cambio) y luego queda encendido fijo.
  *
  * CONFIGURA ESTOS VALORES ANTES DE SUBIR EL SKETCH:
  *   - WIFI_SSID / WIFI_PASSWORD
@@ -73,9 +89,11 @@ const int GAS_SENSOR_1_PIN = A0; // único pin analógico (AO del sensor 1)
 #if defined(ESP32)
   const int GAS_SENSOR_2_PIN = 32; // DO del sensor 2 (o AO si migras a ESP32)
   const int GAS_SENSOR_3_PIN = 33; // DO del sensor 3 (o AO si migras a ESP32)
+  const int LED_PIN = 25;          // único LED de estado
 #else
-  const int GAS_SENSOR_2_PIN = D1; // DO del sensor 2 (GPIO5, libre en Wemos D1 mini)
-  const int GAS_SENSOR_3_PIN = D2; // DO del sensor 3 (GPIO4, libre en Wemos D1 mini)
+  const int GAS_SENSOR_2_PIN = D5; // DO del sensor 2 (único pin confirmado sano)
+  const int GAS_SENSOR_3_PIN = D6; // DO del sensor 3 (único pin confirmado sano)
+  const int LED_PIN = D7;          // único LED de estado (el tercer pin sano)
 #endif
 
 // La mayoría de módulos MQ con LM393 ponen DO en LOW cuando detectan gas
@@ -85,43 +103,32 @@ const int GAS_SENSOR_1_PIN = A0; // único pin analógico (AO del sensor 1)
 const bool DO_ACTIVE_LOW_2 = true;
 const bool DO_ACTIVE_LOW_3 = true;
 
-const unsigned long SEND_INTERVAL_MS = 10000; // enviar una lectura cada 10 s
+const unsigned long SEND_INTERVAL_MS = 5000; // enviar una lectura cada 5 s
 
 // Debe coincidir con GAS_DANGER_THRESHOLD_PPM en Vercel (rawToPPM() entrega
-// un valor normalizado de 0 a 100, no ppm real) para que el LED rojo/verde
-// local sea consistente con lo que decide el servidor. Los sensores 2 y 3
-// solo pueden valer 0 o 100 (ver nota arriba), así que cualquier umbral
-// menor a 100 los deja "en peligro" en cuanto su DO se activa.
+// un valor normalizado de 0 a 100, no ppm real). Los sensores 2 y 3 solo
+// pueden valer 0 o 100 (ver nota arriba), así que cualquier umbral menor a
+// 100 los deja "en peligro" en cuanto su DO se activa.
 const float DANGER_THRESHOLD_PPM = 60.0;
 
-// ---- LEDs de estado ------------------------------------------------------
-// Blanco: parpadea cada segundo mientras el firmware está vivo y leyendo.
-// Verde:  encendido cuando NINGÚN sensor está en zona de riesgo.
-// Rojo:   encendido cuando AL MENOS UN sensor está en zona de riesgo.
-#if defined(ESP32)
-  const int LED_HEARTBEAT_PIN = 25;
-  const int LED_SAFE_PIN = 26;
-  const int LED_DANGER_PIN = 27;
-#else
-  const int LED_HEARTBEAT_PIN = D5;
-  const int LED_SAFE_PIN = D6;
-  const int LED_DANGER_PIN = D7;
-#endif
-
-const unsigned long HEARTBEAT_INTERVAL_MS = 500; // toggle cada 500ms = parpadeo cada 1s
-const unsigned long LOCAL_READ_INTERVAL_MS = 200; // refresco de LEDs verde/rojo
+const unsigned long LED_BLINK_INTERVAL_MS = 500; // parpadeo en peligro: cada 0.5s
+const unsigned long LED_SAFE_DELAY_MS = 1000;    // pausa apagado al salir de peligro
 
 // ------------------------------------------------------------------------
 
 unsigned long lastSend = 0;
-unsigned long lastHeartbeatToggle = 0;
-unsigned long lastLocalRead = 0;
-bool heartbeatOn = false;
 
 // Los 3 sensores se envían como 3 peticiones POST separadas, pero deben
 // poder reagruparse en el dashboard como "una sola muestra". Este contador
 // se incrementa una vez por ciclo de envío y viaja en las 3 peticiones.
 unsigned long readingCycle = 0;
+
+// Estado que controla el LED único (ver diagrama de estados en la cabecera).
+bool lastSendOk = false;
+bool dangerActive = false;
+unsigned long ledSafeAt = 0;      // hasta este millis() el LED debe seguir apagado tras salir de peligro
+unsigned long lastBlinkToggle = 0;
+bool blinkOn = false;
 
 struct SensorReadings {
   float ppm1, ppm2, ppm3;
@@ -135,9 +142,8 @@ void setup() {
   pinMode(GAS_SENSOR_1_PIN, INPUT);
   pinMode(GAS_SENSOR_2_PIN, INPUT);
   pinMode(GAS_SENSOR_3_PIN, INPUT);
-  pinMode(LED_HEARTBEAT_PIN, OUTPUT);
-  pinMode(LED_SAFE_PIN, OUTPUT);
-  pinMode(LED_DANGER_PIN, OUTPUT);
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW); // apagado hasta el primer envío exitoso
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -145,48 +151,75 @@ void setup() {
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
-    // Parpadea el LED blanco también mientras intenta conectar, para que
-    // "encendido fijo" nunca sea un estado válido: si algo va mal (WiFi
-    // no conecta) el heartbeat lo delata en vez de quedarse pegado.
-    heartbeatOn = !heartbeatOn;
-    digitalWrite(LED_HEARTBEAT_PIN, heartbeatOn ? HIGH : LOW);
   }
-  digitalWrite(LED_HEARTBEAT_PIN, LOW);
   Serial.println();
   Serial.print("Conectado. IP: ");
   Serial.println(WiFi.localIP());
 }
 
 void loop() {
-  updateHeartbeat();
-
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WiFi desconectado, reintentando...");
+    lastSendOk = false;
+    updateStatusLed();
     WiFi.reconnect();
     delay(2000);
     return;
   }
 
+  updateStatusLed();
+
   unsigned long now = millis();
-
-  // Refresca los LEDs verde/rojo con una lectura local frecuente, sin
-  // esperar al intervalo de envío al servidor.
-  if (now - lastLocalRead >= LOCAL_READ_INTERVAL_MS) {
-    lastLocalRead = now;
-    SensorReadings r = readAllSensors();
-    updateStatusLeds(r);
-  }
-
   if (now - lastSend >= SEND_INTERVAL_MS) {
     lastSend = now;
+
     SensorReadings r = readAllSensors();
-    updateStatusLeds(r);
     printReadings(readingCycle, r);
-    sendReading(SENSOR_TYPE_1, r.ppm1, r.raw1, readingCycle);
-    sendReading(SENSOR_TYPE_2, r.ppm2, r.raw2, readingCycle);
-    sendReading(SENSOR_TYPE_3, r.ppm3, r.raw3, readingCycle);
+
+    bool ok1 = sendReading(SENSOR_TYPE_1, r.ppm1, r.raw1, readingCycle, false);
+    bool ok2 = sendReading(SENSOR_TYPE_2, r.ppm2, r.raw2, readingCycle, true);
+    bool ok3 = sendReading(SENSOR_TYPE_3, r.ppm3, r.raw3, readingCycle, true);
+    lastSendOk = ok1 && ok2 && ok3;
+
+    bool newDanger = r.ppm1 >= DANGER_THRESHOLD_PPM ||
+                     r.ppm2 >= DANGER_THRESHOLD_PPM ||
+                     r.ppm3 >= DANGER_THRESHOLD_PPM;
+    if (dangerActive && !newDanger) {
+      // Acaba de salir de peligro: apaga el LED 1s antes de dejarlo fijo.
+      ledSafeAt = millis() + LED_SAFE_DELAY_MS;
+    }
+    dangerActive = newDanger;
+
     readingCycle++;
   }
+}
+
+// Actualiza el LED único según lastSendOk / dangerActive. Se llama en cada
+// vuelta de loop() (no solo cuando se envía) para que el parpadeo y la
+// pausa de 1s se vean fluidos, no solo cada SEND_INTERVAL_MS.
+void updateStatusLed() {
+  unsigned long now = millis();
+
+  if (!lastSendOk) {
+    digitalWrite(LED_PIN, LOW);
+    return;
+  }
+
+  if (dangerActive) {
+    if (now - lastBlinkToggle >= LED_BLINK_INTERVAL_MS) {
+      lastBlinkToggle = now;
+      blinkOn = !blinkOn;
+      digitalWrite(LED_PIN, blinkOn ? HIGH : LOW);
+    }
+    return;
+  }
+
+  // Enviando bien y en zona segura.
+  if ((long)(now - ledSafeAt) < 0) {
+    digitalWrite(LED_PIN, LOW); // pausa de 1s tras salir de peligro
+    return;
+  }
+  digitalWrite(LED_PIN, HIGH);
 }
 
 // Imprime las 3 lecturas del ciclo juntas y en formato legible, antes de
@@ -208,15 +241,6 @@ void printOneReading(const char *sensorType, float ppm, int raw) {
       raw,
       dangerous ? "*** PELIGRO ***" : "seguro"
   );
-}
-
-void updateHeartbeat() {
-  unsigned long now = millis();
-  if (now - lastHeartbeatToggle >= HEARTBEAT_INTERVAL_MS) {
-    lastHeartbeatToggle = now;
-    heartbeatOn = !heartbeatOn;
-    digitalWrite(LED_HEARTBEAT_PIN, heartbeatOn ? HIGH : LOW);
-  }
 }
 
 SensorReadings readAllSensors() {
@@ -241,14 +265,6 @@ SensorReadings readAllSensors() {
   return r;
 }
 
-void updateStatusLeds(const SensorReadings &r) {
-  bool dangerous = r.ppm1 >= DANGER_THRESHOLD_PPM ||
-                   r.ppm2 >= DANGER_THRESHOLD_PPM ||
-                   r.ppm3 >= DANGER_THRESHOLD_PPM;
-  digitalWrite(LED_DANGER_PIN, dangerous ? HIGH : LOW);
-  digitalWrite(LED_SAFE_PIN, dangerous ? LOW : HIGH);
-}
-
 // -------------------------------------------------------------------------
 // IMPORTANTE: esta es una conversión de ejemplo, NO una calibración real.
 // Cada sensor de gas (MQ-2, MQ-135, MQ-7, ...) tiene su propia curva
@@ -269,13 +285,14 @@ float rawToPPM(int raw) {
   return (raw / ADC_MAX) * 100.0;
 }
 
-void sendReading(const char *sensorType, float ppm, int raw, unsigned long cycle) {
+bool sendReading(const char *sensorType, float ppm, int raw, unsigned long cycle, bool isDigital) {
   JsonDocument doc;
   doc["gas_ppm"] = ppm;
   doc["raw_value"] = raw;
   doc["sensor_type"] = sensorType;
   doc["device_id"] = DEVICE_ID;
   doc["reading_cycle"] = cycle;
+  doc["is_digital"] = isDigital;
 
   String payload;
   serializeJson(doc, payload);
@@ -296,8 +313,9 @@ void sendReading(const char *sensorType, float ppm, int raw, unsigned long cycle
   http.addHeader("x-api-key", API_KEY);
 
   int statusCode = http.POST(payload);
+  bool ok = statusCode == 201;
 
-  if (statusCode == 201) {
+  if (ok) {
     Serial.printf("  -> %-8s enviado OK (201)\n", sensorType);
   } else if (statusCode > 0) {
     Serial.printf("  -> %-8s respuesta inesperada: %d %s\n", sensorType, statusCode, http.getString().c_str());
@@ -306,4 +324,5 @@ void sendReading(const char *sensorType, float ppm, int raw, unsigned long cycle
   }
 
   http.end();
+  return ok;
 }

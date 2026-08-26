@@ -1,16 +1,20 @@
-import type { Sample } from "@/lib/samples";
+import type { Reading } from "@/lib/supabase";
 import { formatDateTime, formatPpm, relativeAge } from "@/lib/format";
 
 export function StatusHero({
-  sample,
+  analog,
+  digitals,
+  digitalColors,
   threshold,
   stale,
 }: {
-  sample: Sample | null;
+  analog: Reading | null;
+  digitals: Reading[];
+  digitalColors: Map<string, string>;
   threshold: number;
   stale: boolean;
 }) {
-  if (!sample) {
+  if (!analog && digitals.length === 0) {
     return (
       <div className="rounded-xl border p-6 sm:p-8" style={cardStyle}>
         <p style={{ color: "var(--text-secondary)" }}>
@@ -20,28 +24,34 @@ export function StatusHero({
     );
   }
 
-  const dangerous = sample.isDangerous;
+  const dangerousDigitals = digitals.filter((d) => d.is_dangerous);
+  const dangerous = Boolean(analog?.is_dangerous) || dangerousDigitals.length > 0;
   const statusColor = dangerous ? "var(--status-critical)" : "var(--status-good)";
   const statusLabel = dangerous ? "Peligro" : "Seguro";
   const icon = dangerous ? "⚠" : "✓";
+  const deviceId = analog?.device_id ?? digitals[0]?.device_id ?? "";
+  const freshest = [analog, ...digitals]
+    .filter((r): r is Reading => r !== null)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
 
   return (
     <div className="rounded-xl border p-6 sm:p-8" style={cardStyle}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-            Promedio de {sample.readings.length}{" "}
-            {sample.readings.length === 1 ? "sensor" : "sensores"} · {sample.device_id}
+            {analog ? `${analog.sensor_type} (analógico)` : "Sensor analógico sin datos"} · {deviceId}
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-semibold leading-none" style={{ fontSize: "56px", color: "var(--text-primary)" }}>
-              {formatPpm(sample.average)}
+              {analog ? formatPpm(analog.gas_ppm) : "—"}
             </span>
-            <span style={{ color: "var(--text-secondary)" }}>/ 100</span>
+            <span style={{ color: "var(--text-secondary)" }}>{analog ? "/ 100" : "sin datos recientes"}</span>
           </div>
-          <p className="mt-2 text-sm" style={{ color: "var(--text-muted)" }}>
-            {formatDateTime(sample.created_at)} · {relativeAge(sample.created_at)}
-          </p>
+          {freshest && (
+            <p className="mt-2 text-sm" style={{ color: "var(--text-muted)" }}>
+              {formatDateTime(freshest.created_at)} · {relativeAge(freshest.created_at)}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col items-end gap-2">
@@ -64,7 +74,7 @@ export function StatusHero({
         </div>
       </div>
 
-      {dangerous && (
+      {dangerousDigitals.length > 0 && (
         <div
           className="mt-4 rounded-lg px-3 py-2 text-sm"
           style={{
@@ -74,20 +84,21 @@ export function StatusHero({
           }}
         >
           <span aria-hidden>⚠</span>{" "}
-          {sample.dangerousReadings.length === 1 ? "Sensor por encima del umbral: " : "Sensores por encima del umbral: "}
-          {sample.dangerousReadings
-            .map((r) => `${r.sensor_type} (${formatPpm(r.gas_ppm)})`)
-            .join(", ")}
+          {dangerousDigitals.length === 1 ? "Sensor activado: " : "Sensores activados: "}
+          {dangerousDigitals.map((r) => r.sensor_type).join(", ")}
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap gap-4 text-sm">
-        {sample.readings.map((r) => (
-          <span key={r.sensor_type} style={{ color: r.is_dangerous ? "var(--status-critical)" : "var(--text-secondary)" }}>
-            {r.sensor_type}: <strong>{formatPpm(r.gas_ppm)}</strong>
-          </span>
-        ))}
-      </div>
+      {digitals.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-4 text-sm">
+          {digitals.map((r) => (
+            <span key={r.sensor_type} className="flex items-center gap-1.5" style={{ color: r.is_dangerous ? "var(--status-critical)" : "var(--text-secondary)" }}>
+              <span className="inline-block h-2 w-2 rounded-full" style={{ background: digitalColors.get(r.sensor_type) }} aria-hidden />
+              {r.sensor_type}: <strong>{r.is_dangerous ? "Peligro" : "Seguro"}</strong>
+            </span>
+          ))}
+        </div>
+      )}
 
       {stale && (
         <div

@@ -28,4 +28,5 @@ export type Reading = {
   raw_value: number | null;
   is_dangerous: boolean;
   reading_cycle: number;
+  is_digital: boolean;
 };

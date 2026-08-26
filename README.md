@@ -1,7 +1,8 @@
 # Monitor de gases — dashboard en Vercel
 
-Dashboard en vivo que muestra el promedio y el detalle de 3 sensores de
-gas conectados a un Arduino con módulo WiFi (ESP8266 / ESP32).
+Dashboard en vivo que muestra la lectura de un sensor de gas analógico y
+el estado de otros 2 sensores digitales, conectados a un Arduino con
+módulo WiFi (ESP8266 / ESP32).
 
 ```
 Arduino/ESP  --HTTP POST-->  /api/readings  --guarda en-->  Supabase (Postgres)
@@ -22,9 +23,9 @@ Arduino.
    el contenido de [`supabase/schema.sql`](./supabase/schema.sql) y
    ejecútalo. Esto crea la tabla `readings` (mediciones) y `alert_state`
    (para no spamear correos de alerta). Si ya tenías la tabla `readings`
-   creada de antes (versión de un solo sensor), en vez de todo el script
-   corre solo la línea `alter table ... add column if not exists
-   reading_cycle ...` que está comentada ahí mismo.
+   creada de antes, en vez de todo el script corre solo las líneas
+   `alter table ... add column if not exists ...` que están comentadas
+   ahí mismo (una para `reading_cycle`, otra para `is_digital`).
 3. Ve a **Project Settings -> API** y copia dos valores:
    - **Project URL** -> será `SUPABASE_URL`
    - **service_role key** (no la `anon` key) -> será
@@ -75,17 +76,29 @@ Como ya tienes cuenta en Vercel:
    agrega las variables de entorno del paso 3.
 4. Despliega. Tu dashboard quedará en `https://tu-proyecto.vercel.app`.
 
-## 5. Configurar el Arduino/ESP (3 sensores)
+## 5. Configurar el Arduino/ESP (3 sensores, 1 LED)
 
-Este sketch lee 3 sensores de gas MQ-x. En un ESP8266 (NodeMCU/Wemos D1
-mini) solo hay **un** pin analógico físico (`A0`), así que el diseño es:
+Este sketch lee 3 sensores de gas MQ-x y controla un único LED de estado.
+En un ESP8266 (NodeMCU/Wemos D1 mini o D1 R2) solo hay **un** pin
+analógico físico (`A0`), así que el diseño es:
 
 - **Sensor 1**: salida analógica (`AO`) → `A0`. Da un valor continuo 0-100.
-- **Sensores 2 y 3**: salida digital (`DO`) → `D1` y `D2`. Los módulos MQ
+- **Sensores 2 y 3**: salida digital (`DO`) → `D5` y `D6`. Los módulos MQ
   traen un comparador LM393 integrado que ya decide "gas / no gas" contra
   un umbral que tú ajustas con el potenciómetro del propio módulo, y solo
   entregan HIGH/LOW. Por eso en el dashboard esos 2 sensores solo pueden
   valer 0 (seguro) o 100 (activado), sin valores intermedios.
+- **LED de estado** → `D7`. Único LED, con 3 comportamientos:
+  - **Apagado**: el último envío al servidor falló (o no hay WiFi).
+  - **Encendido fijo**: enviando correctamente y ninguna lectura en peligro.
+  - **Parpadeando cada 0.5s**: enviando correctamente y alguna lectura está
+    en zona de peligro. Si vuelve a fallar el envío, se apaga de
+    inmediato; si la lectura vuelve a zona segura, se apaga 1 segundo y
+    luego queda encendido fijo (para que notes el cambio de estado).
+- `D5`, `D6` y `D7` son, en esta placa, los únicos 3 pines digitales
+  confirmados sanos (el resto se dañaron por probarlos con 5V en vez de
+  3.3V) — por eso alcanzan justo para 2 sensores + 1 LED. Si tu placa está
+  sana, puedes usar cualquier otro pin digital libre.
 - Si usas ESP32 en vez de ESP8266, tiene varios pines ADC libres (32, 33,
   34...) y puedes conectar los 3 sensores por su salida analógica para
   tener las 3 curvas continuas; el sketch detecta la placa automáticamente
@@ -94,12 +107,14 @@ mini) solo hay **un** pin analógico físico (`A0`), así que el diseño es:
 
 Pasos:
 
-1. Abre [`arduino/gas_sensor.ino`](./arduino/gas_sensor.ino) en el IDE de
-   Arduino.
+1. Abre [`arduino/gas_sensor/gas_sensor.ino`](./arduino/gas_sensor/gas_sensor.ino)
+   en el IDE de Arduino (ábrelo desde esa carpeta, no muevas el `.ino`
+   fuera de ella).
 2. Instala la librería **ArduinoJson** desde el Library Manager.
 3. Si usas ESP32 o ESP8266 por primera vez, instala el core de la placa
    correspondiente desde el Boards Manager ("esp32 by Espressif Systems" o
-   "esp8266 by ESP8266 Community").
+   "esp8266 by ESP8266 Community"). Para una placa con forma de Arduino
+   Uno, selecciona **LOLIN(WEMOS) D1 R2 & mini** en Tools -> Board.
 4. Edita al inicio del archivo:
    - `WIFI_SSID` / `WIFI_PASSWORD`: tu red WiFi.
    - `SERVER_HOST`: tu dominio de Vercel, ej. `tu-proyecto.vercel.app`
@@ -107,8 +122,9 @@ Pasos:
    - `API_KEY`: el mismo valor que pusiste en `INGEST_API_KEY` en Vercel.
    - `SENSOR_TYPE_1/2/3`: el nombre de cada sensor (ej. `MQ-2`, `MQ-7`,
      `MQ-135`), tal como quieres que aparezca en el dashboard.
-5. Conecta el sensor 1 al pin analógico (`A0`), y el `DO` de los sensores 2
-   y 3 a `D1` y `D2` respectivamente (VCC/GND de los 3 según su datasheet).
+5. Conecta el sensor 1 al pin analógico (`A0`), el `DO` de los sensores 2
+   y 3 a `D5` y `D6`, y el LED (con su resistencia en serie) a `D7`
+   (VCC/GND de los 3 sensores según su datasheet).
 6. En aire limpio, gira el potenciómetro de los sensores 2 y 3 hasta que su
    LED de a bordo quede apagado. Acerca gas (o un encendedor sin llama) y
    confirma en qué estado del pin `DO` se enciende ese LED: si el LED se
@@ -116,7 +132,13 @@ Pasos:
    `DO_ACTIVE_LOW_2` / `DO_ACTIVE_LOW_3` en el sketch.
 7. Sube el sketch y abre el Monitor Serial (115200 baudios) para confirmar
    que se conecta al WiFi y que cada uno de los 3 envíos por ciclo responde
-   `201`.
+   `201` — vas a ver las 3 lecturas del ciclo impresas juntas antes de cada
+   tanda de envíos.
+
+**IMPORTANTE sobre las pruebas de continuidad:** los pines del ESP8266 son
+de 3.3V, no toleran 5V. Si necesitas volver a probar qué pines están sanos,
+usa siempre un jumper desde el pin `3V3` de la placa, nunca desde 5V/VIN —
+así fue como se dañaron los pines que ya no se usan aquí.
 
 **Nota sobre el valor del sensor:** el sensor 1 ya trae su propia
 circuitería y entrega un valor normalizado de 0 a 100 (no partes por
@@ -131,15 +153,18 @@ menor a 100 los pone "en peligro" apenas su `DO` se activa.
 
 Abre tu URL de Vercel. Verás:
 
-- El **promedio de los 3 sensores** (escala 0-100), con un indicador de
-  **Seguro** / **Peligro** y, si algún sensor supera el umbral, cuál es y
-  qué valor alcanzó.
-- Una gráfica del **promedio** en el tiempo, marcando con una etiqueta roja
-  los ciclos donde algún sensor estuvo en peligro (y cuál fue).
-- Una segunda gráfica con **las 3 lecturas por separado**, una línea de
-  color por sensor, con leyenda y tabla detallada.
-- Un botón "Ver tabla" en cada gráfica para inspeccionar las lecturas
-  crudas.
+- El **valor del sensor analógico** (escala 0-100) como cifra principal,
+  con un indicador de **Seguro** / **Peligro**, y el estado de cada sensor
+  digital (Seguro/Peligro) por separado.
+- Una sola gráfica que combina: la **línea continua** del sensor analógico
+  en el tiempo (con el umbral de peligro marcado), y debajo, una **franja
+  de estado** por cada sensor digital (verde = seguro, rojo = peligro, gris
+  = sin datos ese ciclo).
+- Un botón "Ver tabla" para inspeccionar las lecturas crudas de los 3
+  sensores lado a lado.
+- Si un sensor deja de reportar (se daña o falla su envío), el dashboard
+  sigue mostrando la información de los demás con normalidad — no bloquea
+  ni oculta todo por un sensor caído.
 - Actualización automática cada 5 segundos (no necesitas recargar la
   página).
 
@@ -152,24 +177,26 @@ npm run dev
 ```
 
 Para probar el endpoint de ingesta sin el Arduino (simula los 3 sensores
-de un mismo ciclo con `reading_cycle: 1`):
+de un mismo ciclo con `reading_cycle: 1`; `is_digital` le dice al
+dashboard si dibujar línea continua o franja de estado):
 
 ```bash
 curl -X POST http://localhost:3000/api/readings \
   -H "Content-Type: application/json" \
   -H "x-api-key: TU_INGEST_API_KEY" \
-  -d '{"gas_ppm": 42.5, "raw_value": 512, "sensor_type": "MQ-2", "device_id": "arduino-01", "reading_cycle": 1}'
+  -d '{"gas_ppm": 42.5, "raw_value": 512, "sensor_type": "MQ-2", "device_id": "arduino-01", "reading_cycle": 1, "is_digital": false}'
 
 curl -X POST http://localhost:3000/api/readings \
   -H "Content-Type: application/json" \
   -H "x-api-key: TU_INGEST_API_KEY" \
-  -d '{"gas_ppm": 0, "raw_value": 1, "sensor_type": "MQ-7", "device_id": "arduino-01", "reading_cycle": 1}'
+  -d '{"gas_ppm": 0, "raw_value": 1, "sensor_type": "MQ-7", "device_id": "arduino-01", "reading_cycle": 1, "is_digital": true}'
 
 curl -X POST http://localhost:3000/api/readings \
   -H "Content-Type: application/json" \
   -H "x-api-key: TU_INGEST_API_KEY" \
-  -d '{"gas_ppm": 100, "raw_value": 0, "sensor_type": "MQ-135", "device_id": "arduino-01", "reading_cycle": 1}'
-# nota: "gas_ppm" en realidad va de 0 a 100 (escala normalizada del sensor)
+  -d '{"gas_ppm": 100, "raw_value": 0, "sensor_type": "MQ-135", "device_id": "arduino-01", "reading_cycle": 1, "is_digital": true}'
+# nota: "gas_ppm" en realidad va de 0 a 100 (escala normalizada del sensor;
+# los sensores digitales solo valen 0 o 100)
 ```
 
 ## Estructura del proyecto
@@ -179,11 +206,13 @@ src/app/page.tsx                 -> dashboard (UI)
 src/app/api/readings/route.ts    -> POST (ingesta) / GET (historial)
 src/app/api/readings/latest/route.ts -> GET última lectura
 src/lib/supabase.ts              -> cliente de Supabase (server-only)
-src/lib/samples.ts               -> agrupa las 3 lecturas de un mismo reading_cycle en una "muestra"
+src/lib/samples.ts               -> agrupa las 3 lecturas de un mismo reading_cycle en una "muestra" (analog + digitals)
 src/lib/email.ts                 -> envío de alertas por correo (Resend)
-src/components/                  -> StatusHero (estado + promedio), AverageChart (gráfica promedio), SensorsChart (gráfica de las 3 lecturas)
+src/components/                  -> StatusHero (estado analógico + digitales), GasChart (línea analógica + franjas de estado)
 supabase/schema.sql              -> SQL para crear las tablas
-arduino/gas_sensor.ino           -> firmware del Arduino/ESP (3 sensores)
+arduino/gas_sensor/gas_sensor.ino -> firmware del Arduino/ESP (3 sensores, 1 LED)
+arduino/test_pins_d0_d10/        -> sketch de diagnóstico: escanea D0-D8 con un jumper
+arduino/test_sensor_d1/          -> sketch de diagnóstico: lee un solo pin digital
 ```
 
 ## Próximos pasos posibles

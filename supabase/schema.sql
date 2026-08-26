@@ -13,12 +13,18 @@ create table if not exists public.readings (
   -- into one "sample" (one row per sensor, same cycle number) even though
   -- each sensor is sent as its own POST request. Not globally unique: it
   -- only needs to be unique per device_id.
-  reading_cycle bigint not null default 0
+  reading_cycle bigint not null default 0,
+  -- true for a sensor read via digital DO (only ever reports 0 or 100),
+  -- false for a sensor read via analog AO (continuous 0-100 value). The
+  -- dashboard uses this to decide whether to draw a continuous line or a
+  -- safe/danger status strip for that sensor_type.
+  is_digital boolean not null default false
 );
 
 -- Already have a `readings` table from before the 3-sensor upgrade? Run this
 -- once instead of the create table above:
 --   alter table public.readings add column if not exists reading_cycle bigint not null default 0;
+--   alter table public.readings add column if not exists is_digital boolean not null default false;
 
 -- Fast "give me the latest N readings" queries
 create index if not exists readings_created_at_idx
