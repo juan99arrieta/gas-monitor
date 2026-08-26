@@ -30,7 +30,8 @@ export function StatusHero({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-            Promedio de {sample.readings.length} sensores · {sample.device_id}
+            Promedio de {sample.readings.length}{" "}
+            {sample.readings.length === 1 ? "sensor" : "sensores"} · {sample.device_id}
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-semibold leading-none" style={{ fontSize: "56px", color: "var(--text-primary)" }}>
